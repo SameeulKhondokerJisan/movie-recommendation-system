@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Tests (recommender, sentiment model, TMDB proxy, routes)
+        run: python -m pytest -q
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t movie-recommender .
+      - name: Start it and request the home page
+        run: |
+          docker run -d -p 5000:5000 --name app movie-recommender
+          for i in $(seq 1 30); do curl -fs http://localhost:5000/ > /dev/null && break; sleep 2; done
+          curl -fs http://localhost:5000/ | grep -qi "movie"

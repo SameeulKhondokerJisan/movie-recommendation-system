@@ -1,0 +1,28 @@
+version: 2
+updates:
+  # scikit-learn, numpy and scipy stay pinned to the versions the sentiment model needs (see requirements.txt).
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: scikit-learn
+      - dependency-name: numpy
+      - dependency-name: scipy
+    groups:
+      python-packages:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: python
+        versions: [">=3.12"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

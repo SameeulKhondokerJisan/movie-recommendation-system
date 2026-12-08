@@ -6,9 +6,9 @@ A Flask web app that recommends ten similar movies for a title, shows the movie'
 
 ## How it works
 
-- **Recommendations (content-based).** `Artifacts/main_data.csv` holds 6,010 movies. For each, the director, the top three actors and the genres form one text field; `CountVectorizer` turns it into word counts and cosine similarity ranks the other movies. The app returns the ten closest.
-- **Movie details.** The page asks TMDB for the movie, its cast and the posters of the recommendations. The calls go through the app's `/tmdb/...` proxy, which adds the API key on the server, so the key never reaches the browser.
-- **Review sentiment.** The app reads the movie's user reviews from IMDB and labels each with a support vector classifier on TF-IDF features, trained in `NoteBook_Experiments/Sentimental Analysis on Reviews.ipynb` on the labelled sentences in `Artifacts/reviews.txt`.
+- Recommendations (content-based): `Artifacts/main_data.csv` holds 6,010 movies. For each, the director, the top three actors and the genres form one text field; `CountVectorizer` turns it into word counts and cosine similarity ranks the other movies. The app returns the ten closest.
+- Movie details: The page asks TMDB for the movie, its cast and the posters of the recommendations. The calls go through the app's `/tmdb/...` proxy, which adds the API key on the server, so the key never reaches the browser.
+- Review sentiment: The app reads the movie's user reviews from IMDB and labels each with a support vector classifier on TF-IDF features, trained in `NoteBook_Experiments/Sentimental Analysis on Reviews.ipynb` on the labelled sentences in `Artifacts/reviews.txt`.
 
 Notebooks in `NoteBook_Experiments/` cover the data preparation, the recommender and the sentiment model.
 

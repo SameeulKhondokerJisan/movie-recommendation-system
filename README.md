@@ -56,6 +56,10 @@ The tests cover the recommender, the sentiment model, the TMDB proxy (key handli
 - Collaborative filtering and a hybrid recommender
 - User accounts and a watchlist
 
+## Credits
+
+This project started from code by Kalyan.
+
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).

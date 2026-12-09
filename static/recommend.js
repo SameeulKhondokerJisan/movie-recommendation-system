@@ -12,30 +12,28 @@ $(function() {
   source.addEventListener('input', inputHandler);
 
   $('.movie-button').on('click',function(){
-    var my_api_key = '5ce2ef2d7c461dea5b4e04900d1c561e';
     var title = $('.movie').val();
     if (title=="") {
       $('.results').css('display','none');
       $('.fail').css('display','block');
     }
     else{
-      load_details(my_api_key,title);
+      load_details(title);
     }
   });
 });
 
 // will be invoked when clicking on the recommended movies
 function recommendcard(e){
-  var my_api_key = '5ce2ef2d7c461dea5b4e04900d1c561e';
   var title = e.getAttribute('title'); 
-  load_details(my_api_key,title);
+  load_details(title);
 }
 
 // get the basic details of the movie from the API (based on the name of the movie)
-function load_details(my_api_key,title){
+function load_details(title){
   $.ajax({
     type: 'GET',
-    url:'https://api.themoviedb.org/3/search/movie?api_key='+my_api_key+'&query='+title,
+    url:'/tmdb/search/movie?query='+encodeURIComponent(title),
 
     success: function(movie){
       if(movie.results.length<1){
@@ -49,7 +47,7 @@ function load_details(my_api_key,title){
         $('.results').delay(1000).css('display','block');
         var movie_id = movie.results[0].id;
         var movie_title = movie.results[0].original_title;
-        movie_recs(movie_title,movie_id,my_api_key);
+        movie_recs(movie_title,movie_id);
       }
     },
     error: function(){
@@ -60,7 +58,7 @@ function load_details(my_api_key,title){
 }
 
 // passing the movie name to get the similar movies from python's flask
-function movie_recs(movie_title,movie_id,my_api_key){
+function movie_recs(movie_title,movie_id){
   $.ajax({
     type:'POST',
     url:"/similarity",
@@ -79,7 +77,7 @@ function movie_recs(movie_title,movie_id,my_api_key){
         for(const movie in movie_arr){
           arr.push(movie_arr[movie]);
         }
-        get_movie_details(movie_id,my_api_key,arr,movie_title);
+        get_movie_details(movie_id,arr,movie_title);
       }
     },
     error: function(){
@@ -90,12 +88,12 @@ function movie_recs(movie_title,movie_id,my_api_key){
 }
 
 // get all the details of the movie using the movie id.
-function get_movie_details(movie_id,my_api_key,arr,movie_title) {
+function get_movie_details(movie_id,arr,movie_title) {
   $.ajax({
     type:'GET',
-    url:'https://api.themoviedb.org/3/movie/'+movie_id+'?api_key='+my_api_key,
+    url:'/tmdb/movie/'+movie_id,
     success: function(movie_details){
-      show_details(movie_details,arr,movie_title,my_api_key,movie_id);
+      show_details(movie_details,arr,movie_title,movie_id);
     },
     error: function(){
       alert("API Error!");
@@ -105,7 +103,7 @@ function get_movie_details(movie_id,my_api_key,arr,movie_title) {
 }
 
 // passing all the details to python's flask for displaying and scraping the movie reviews using imdb id
-function show_details(movie_details,arr,movie_title,my_api_key,movie_id){
+function show_details(movie_details,arr,movie_title,movie_id){
   var imdb_id = movie_details.imdb_id;
   var poster = 'https://image.tmdb.org/t/p/original'+movie_details.poster_path;
   var overview = movie_details.overview;
@@ -126,11 +124,11 @@ function show_details(movie_details,arr,movie_title,my_api_key,movie_id){
   else {
     runtime = Math.floor(runtime/60)+" hour(s) "+(runtime%60)+" min(s)"
   }
-  arr_poster = get_movie_posters(arr,my_api_key);
+  arr_poster = get_movie_posters(arr);
   
-  movie_cast = get_movie_cast(movie_id,my_api_key);
+  movie_cast = get_movie_cast(movie_id);
   
-  ind_cast = get_individual_cast(movie_cast,my_api_key);
+  ind_cast = get_individual_cast(movie_cast);
   
   details = {
     'title':movie_title,
@@ -171,14 +169,14 @@ function show_details(movie_details,arr,movie_title,my_api_key,movie_id){
 }
 
 // get the details of individual cast
-function get_individual_cast(movie_cast,my_api_key) {
+function get_individual_cast(movie_cast) {
     cast_bdays = [];
     cast_bios = [];
     cast_places = [];
     for(var cast_id in movie_cast.cast_ids){
       $.ajax({
         type:'GET',
-        url:'https://api.themoviedb.org/3/person/'+movie_cast.cast_ids[cast_id]+'?api_key='+my_api_key,
+        url:'/tmdb/person/'+movie_cast.cast_ids[cast_id],
         async:false,
         success: function(cast_details){
           cast_bdays.push((new Date(cast_details.birthday)).toDateString().split(' ').slice(1).join(' '));
@@ -191,7 +189,7 @@ function get_individual_cast(movie_cast,my_api_key) {
   }
 
 // getting the details of the cast for the requested movie
-function get_movie_cast(movie_id,my_api_key){
+function get_movie_cast(movie_id){
     cast_ids= [];
     cast_names = [];
     cast_chars = [];
@@ -200,7 +198,7 @@ function get_movie_cast(movie_id,my_api_key){
     top_10 = [0,1,2,3,4,5,6,7,8,9];
     $.ajax({
       type:'GET',
-      url:"https://api.themoviedb.org/3/movie/"+movie_id+"/credits?api_key="+my_api_key,
+      url:"/tmdb/movie/"+movie_id+"/credits",
       async:false,
       success: function(my_movie){
         if(my_movie.cast.length>=10){
@@ -226,12 +224,12 @@ function get_movie_cast(movie_id,my_api_key){
   }
 
 // getting posters for all the recommended movies
-function get_movie_posters(arr,my_api_key){
+function get_movie_posters(arr){
   var arr_poster_list = []
   for(var m in arr) {
     $.ajax({
       type:'GET',
-      url:'https://api.themoviedb.org/3/search/movie?api_key='+my_api_key+'&query='+arr[m],
+      url:'/tmdb/search/movie?query='+encodeURIComponent(arr[m]),
       async: false,
       success: function(m_data){
         arr_poster_list.push('https://image.tmdb.org/t/p/original'+m_data.results[0].poster_path);

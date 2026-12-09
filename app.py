@@ -1,156 +1,157 @@
-import json
+"""Flask app: content-based movie recommendations, movie details from TMDB through a server-side proxy,
+and a sentiment label for each IMDB user review."""
+import logging
+import os
 import pickle
-import requests
+import re
+from functools import lru_cache
+from pathlib import Path
+
 import bs4 as bs
 import numpy as np
 import pandas as pd
-import urllib.request
-from flask import Flask, render_template, request
-from sklearn.metrics.pairwise import cosine_similarity
+import requests
+from flask import Flask, abort, jsonify, render_template, request
 from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
-# loading the dataset and the trained model
-try:
-    clf = pickle.load(open("./Artifacts\nlp_model.pkl", 'rb'))
-    vectorizer = pickle.load(open("./Artifacts\tranform.pkl",'rb'))
-except:
-    print("Error in loading Artifacts")
+BASE_DIR = Path(__file__).resolve().parent
+MOVIES_CSV = BASE_DIR / "Artifacts" / "main_data.csv"
+# Sentiment model and TF-IDF vectorizer saved by NoteBook_Experiments/Sentimental Analysis on Reviews.ipynb
+# (scikit-learn 1.3.0, the version pinned in requirements.txt).
+SENTIMENT_MODEL = BASE_DIR / "NoteBook_Experiments" / "best_model.pkl"
+SENTIMENT_VECTORIZER = BASE_DIR / "NoteBook_Experiments" / "tranform.pkl"
 
-# creating a similarity matrix using count vectorizer and cosine similarity
-def create_similarity():
+TMDB_API = "https://api.themoviedb.org/3"
+TMDB_ALLOWED = [r"search/movie", r"movie/\d+", r"movie/\d+/credits", r"person/\d+"]
+TMDB_PARAMS = {"query", "page", "language"}
+NOT_FOUND = ("Sorry! The movie you requested is not in our database. "
+             "Please check the spelling or try with some other movies")
+
+log = logging.getLogger(__name__)
+app = Flask(__name__)
+
+
+def load_pickle(path):
     try:
-        data = pd.read_csv(r"C:\Users\KALYAN\Desktop\Projects\Movie Recommendation System\Artifacts\main_data.csv")
-        cv = CountVectorizer()
-        count_matrix = cv.fit_transform(data['comb']) 
-        similarity = cosine_similarity(count_matrix)
-        return data,similarity
-    except Exception as e:
-        print(e)
+        with open(path, "rb") as f:
+            return pickle.load(f)
+    except (OSError, pickle.UnpicklingError, AttributeError, ImportError) as e:
+        log.warning("Could not load %s: %s", path, e)
+        return None
 
-def rcmd(m):
-    m = m.lower()
-    try:
-        data.head()
-        similarity.shape 
-    except:
-        data, similarity = create_similarity()
-    if m not in data['movie_title'].unique():
-        return('Sorry! The movie you requested is not in our database. Please check the spelling or try with some other movies')
-    else:
-        i = data.loc[data['movie_title']==m].index[0]
-        lst = list(enumerate(similarity[i]))
-        lst = sorted(lst, key = lambda x:x[1] ,reverse=True)
-        lst = lst[1:11] # excluding first item since it is the requested movie itself
-        l = []
-        for i in range(len(lst)):
-            a = lst[i][0]
-            l.append(data['movie_title'][a])
-        return l
-    
-# converting list of string to list (eg. "["abc","def"]" to ["abc","def"])
+
+clf = load_pickle(SENTIMENT_MODEL)
+vectorizer = load_pickle(SENTIMENT_VECTORIZER)
+
+
+@lru_cache(maxsize=1)
+def movie_index():
+    """Movie table and the bag-of-words matrix of director, top three actors and genres (built once)."""
+    data = pd.read_csv(MOVIES_CSV)
+    count_matrix = CountVectorizer().fit_transform(data["comb"])
+    return data, count_matrix
+
+
+def rcmd(title):
+    """Ten most similar movies by cosine similarity, or a message when the title is unknown."""
+    data, count_matrix = movie_index()
+    matches = data.index[data["movie_title"] == title.lower()]
+    if len(matches) == 0:
+        return NOT_FOUND
+    i = matches[0]
+    scores = cosine_similarity(count_matrix[i], count_matrix).ravel()
+    ranked = sorted(enumerate(scores), key=lambda x: x[1], reverse=True)[1:11]  # first item is the movie itself
+    return [data["movie_title"][j] for j, _ in ranked]
+
+
 def convert_to_list(my_list):
+    """Turn the string '["abc","def"]' sent by the page into ['abc', 'def']."""
     my_list = my_list.split('","')
-    my_list[0] = my_list[0].replace('["','')
-    my_list[-1] = my_list[-1].replace('"]','')
+    my_list[0] = my_list[0].replace('["', '')
+    my_list[-1] = my_list[-1].replace('"]', '')
     return my_list
 
-def get_suggestions():
-    data = pd.read_csv('main_data.csv')
-    return list(data['movie_title'].str.capitalize())
 
-app = Flask(__name__)
+def get_suggestions():
+    return list(movie_index()[0]["movie_title"].str.capitalize())
+
+
+def imdb_reviews(imdb_id):
+    """User reviews from the IMDB reviews page with a Good/Bad label; empty when the page cannot be read."""
+    if not re.fullmatch(r"tt\d+", imdb_id or ""):
+        return {}
+    try:
+        page = requests.get(f"https://www.imdb.com/title/{imdb_id}/reviews", timeout=10,
+                            headers={"User-Agent": "Mozilla/5.0"})
+        page.raise_for_status()
+    except requests.RequestException as e:
+        log.warning("IMDB reviews unavailable for %s: %s", imdb_id, e)
+        return {}
+    soup = bs.BeautifulSoup(page.text, "lxml")
+    reviews = {}
+    for div in soup.find_all("div", {"class": "text show-more__control"}):
+        if div.string:
+            label = "-"
+            if clf is not None and vectorizer is not None:
+                label = "Good" if clf.predict(vectorizer.transform(np.array([div.string])))[0] else "Bad"
+            reviews[div.string] = label
+    return reviews
+
 
 @app.route("/")
 @app.route("/home")
 def home():
-    suggestions = get_suggestions()
-    return render_template('home.html',suggestions=suggestions)
+    return render_template("home.html", suggestions=get_suggestions())
 
-@app.route("/similarity",methods=["POST"])
+
+@app.route("/similarity", methods=["POST"])
 def similarity():
-    movie = request.form['name']
-    rc = rcmd(movie)
-    if type(rc)==type('string'):
-        return rc
-    else:
-        m_str="---".join(rc)
-        return m_str
+    rc = rcmd(request.form.get("name", ""))
+    return rc if isinstance(rc, str) else "---".join(rc)
 
-@app.route("/recommend",methods=["POST"])
+
+@app.get("/tmdb/<path:endpoint>")
+def tmdb(endpoint):
+    """Server-side proxy for the TMDB calls made by static/recommend.js, so the API key never reaches the browser."""
+    if not any(re.fullmatch(p, endpoint) for p in TMDB_ALLOWED):
+        abort(404)
+    key = os.environ.get("TMDB_API_KEY")
+    if not key:
+        return jsonify(error="TMDB_API_KEY is not set on the server"), 503
+    params = {k: v for k, v in request.args.items() if k in TMDB_PARAMS}
+    params["api_key"] = key
+    try:
+        r = requests.get(f"{TMDB_API}/{endpoint}", params=params, timeout=10)
+    except requests.RequestException:
+        return jsonify(error="TMDB request failed"), 502
+    return r.content, r.status_code, {"Content-Type": r.headers.get("Content-Type", "application/json")}
+
+
+@app.route("/recommend", methods=["POST"])
 def recommend():
-    # getting data from AJAX request
-    title = request.form['title']
-    cast_ids = request.form['cast_ids']
-    cast_names = request.form['cast_names']
-    cast_chars = request.form['cast_chars']
-    cast_bdays = request.form['cast_bdays']
-    cast_bios = request.form['cast_bios']
-    cast_places = request.form['cast_places']
-    cast_profiles = request.form['cast_profiles']
-    imdb_id = request.form['imdb_id']
-    poster = request.form['poster']
-    genres = request.form['genres']
-    overview = request.form['overview']
-    vote_average = request.form['rating']
-    vote_count = request.form['vote_count']
-    release_date = request.form['release_date']
-    runtime = request.form['runtime']
-    status = request.form['status']
-    rec_movies = request.form['rec_movies']
-    rec_posters = request.form['rec_posters']
+    f = request.form
+    rec_movies = convert_to_list(f["rec_movies"])
+    rec_posters = convert_to_list(f["rec_posters"])
+    cast_names = convert_to_list(f["cast_names"])
+    cast_chars = convert_to_list(f["cast_chars"])
+    cast_profiles = convert_to_list(f["cast_profiles"])
+    cast_bdays = convert_to_list(f["cast_bdays"])
+    cast_bios = convert_to_list(f["cast_bios"])
+    cast_places = convert_to_list(f["cast_places"])
+    cast_ids = f["cast_ids"].strip("[]").split(",")
+    cast_bios = [bio.replace(r'\n', '\n').replace(r'\"', '"') for bio in cast_bios]
 
-    # get movie suggestions for auto complete
-    suggestions = get_suggestions()
+    movie_cards = dict(zip(rec_posters, rec_movies))
+    casts = {cast_names[i]: [cast_ids[i], cast_chars[i], cast_profiles[i]] for i in range(len(cast_profiles))}
+    cast_details = {cast_names[i]: [cast_ids[i], cast_profiles[i], cast_bdays[i], cast_places[i], cast_bios[i]]
+                    for i in range(len(cast_places))}
 
-    # call the convert_to_list function for every string that needs to be converted to list
-    rec_movies = convert_to_list(rec_movies)
-    rec_posters = convert_to_list(rec_posters)
-    cast_names = convert_to_list(cast_names)
-    cast_chars = convert_to_list(cast_chars)
-    cast_profiles = convert_to_list(cast_profiles)
-    cast_bdays = convert_to_list(cast_bdays)
-    cast_bios = convert_to_list(cast_bios)
-    cast_places = convert_to_list(cast_places)
-    
-    # convert string to list (eg. "[1,2,3]" to [1,2,3])
-    cast_ids = cast_ids.split(',')
-    cast_ids[0] = cast_ids[0].replace("[","")
-    cast_ids[-1] = cast_ids[-1].replace("]","")
-    
-    # rendering the string to python string
-    for i in range(len(cast_bios)):
-        cast_bios[i] = cast_bios[i].replace(r'\n', '\n').replace(r'\"','\"')
-    
-    # combining multiple lists as a dictionary which can be passed to the html file so that it can be processed easily and the order of information will be preserved
-    movie_cards = {rec_posters[i]: rec_movies[i] for i in range(len(rec_posters))}
-    
-    casts = {cast_names[i]:[cast_ids[i], cast_chars[i], cast_profiles[i]] for i in range(len(cast_profiles))}
+    return render_template("recommend.html", title=f["title"], poster=f["poster"], overview=f["overview"],
+                           vote_average=f["rating"], vote_count=f["vote_count"], release_date=f["release_date"],
+                           runtime=f["runtime"], status=f["status"], genres=f["genres"], movie_cards=movie_cards,
+                           reviews=imdb_reviews(f["imdb_id"]), casts=casts, cast_details=cast_details)
 
-    cast_details = {cast_names[i]:[cast_ids[i], cast_profiles[i], cast_bdays[i], cast_places[i], cast_bios[i]] for i in range(len(cast_places))}
 
-    # web scraping to get user reviews from IMDB site
-    sauce = urllib.request.urlopen('https://www.imdb.com/title/{}/reviews?ref_=tt_ov_rt'.format(imdb_id)).read()
-    soup = bs.BeautifulSoup(sauce,'lxml')
-    soup_result = soup.find_all("div",{"class":"text show-more__control"})
-
-    reviews_list = [] # list of reviews
-    reviews_status = [] # list of comments (good or bad)
-    for reviews in soup_result:
-        if reviews.string:
-            reviews_list.append(reviews.string)
-            # passing the review to our model
-            movie_review_list = np.array([reviews.string])
-            movie_vector = vectorizer.transform(movie_review_list)
-            pred = clf.predict(movie_vector)
-            reviews_status.append('Good' if pred else 'Bad')
-
-    # combining reviews and comments into a dictionary
-    movie_reviews = {reviews_list[i]: reviews_status[i] for i in range(len(reviews_list))}     
-
-    # passing all the data to the html file
-    return render_template('recommend.html',title=title,poster=poster,overview=overview,vote_average=vote_average,
-        vote_count=vote_count,release_date=release_date,runtime=runtime,status=status,genres=genres,
-        movie_cards=movie_cards,reviews=movie_reviews,casts=casts,cast_details=cast_details)
-
-if __name__ == '__main__':
-    app.run(debug=True,host="0.0.0.0",port=5000)
+if __name__ == "__main__":
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", host="0.0.0.0", port=5000)
